@@ -9,6 +9,13 @@ New York City, fall 2002. Skate through Hell’s Kitchen, take a cab through Mid
 
 This is the game from Bijan Bowen’s Claude Opus 5.6 test. The entire game lives in [`gridlock.cpp`](gridlock.cpp). It generates the streets, vehicles, people, sound effects and music at startup.
 
+## Modifications
+
+- **Reduced traffic and parked vehicles** (by 80%, down to 20%) for smoother, more enjoyable riding — especially on bikes.
+- **Reduced pedestrians** (by 60%, equalized across districts) for less crowding and smoother street movement.
+- **Added a 360° circular stunt loop ramp** on closed-off W 45th St (between 10th & 9th Ave, marked **STUNT LOOP** on the map with **M**), complete with rocket boost pads, flames, high-speed camera shake, and barriers that only let skateboards, BMX bikes, and motorcycles through.
+- **Added a `777` cheat code** — press **`7`** three times in a row during gameplay to spawn an unlocked Super Bike right in front of you.
+
 ## Run it on macOS
 
 You’ll need Apple’s Command Line Tools. If you don’t have them, run `xcode-select --install` in Terminal first.
