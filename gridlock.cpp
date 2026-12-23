@@ -3842,6 +3842,57 @@ static inline int avDir(int i) {
 }                                                                                                        // 1 uptown (-z), -1 downtown (+z), 0 both
 static inline int stDir(int n) { return stHW(n) > 7 || n <= ST_LO || n >= ST_HI ? 0 : n & 1 ? -1 : 1; }  // 1 eastbound (+x), -1 westbound, 0 both
 
+// Giant 360-degree vertical stunt loop on closed W 45th St (between 10th Ave and 9th Ave).
+namespace StuntLoop {
+static constexpr float X = 0.f;
+static constexpr float Z = 152.f;                     // (47 - 45) * ST_P = W 45th St centre
+static constexpr float BASE_Y = 0.20f;                // flat wooden runway deck height
+static constexpr float R = 6.5f;                      // 13.0 m inner diameter (~14.1 m outer truss = ~4 stories)
+static constexpr float HW = 1.7f;                     // riding track half-width (3.4 m wide)
+static constexpr float Z_IN = Z - 1.85f;              // 150.15f (west -> east entry lane)
+static constexpr float Z_OUT = Z + 1.85f;             // 153.85f (east -> west entry / west -> east exit lane)
+static constexpr float RUN_LEN = 46.f;                // flat deck extent on each side from x=0
+static constexpr float RAMP_LEN = 4.f;                // smooth entry/exit wedges at x in [-50,-46] and [46,50]
+static constexpr float PAD_X0 = 16.f, PAD_X1 = 26.f;  // boost pads at [-26,-16] (Z_IN) and [16,26] (Z_OUT)
+static constexpr float BAR_X = 74.f;                  // road-closed barriers at x = -74 and +74
+static constexpr float G = 11.2f;                     // matches GRAV & BG
+
+static inline float zCenter(float u) { return lerp(Z_IN, Z_OUT, smooth(.05f, .95f, clampf(u, 0.f, 1.f))); }
+static inline vec3 center(float u) {
+  float a = u * TAU;
+  return {X + R * sinf(a), BASE_Y + R * (1.f - cosf(a)), zCenter(u)};
+}
+static inline vec3 pos(float u, float lat) { return center(u) + vec3{0, 0, lat}; }
+static inline vec3 normal(float u) {
+  float a = u * TAU;
+  return {-sinf(a), cosf(a), 0};  // inward radial normal, orthogonal to circle tangent
+}
+static inline vec3 tangent(float u, int dir) {
+  float u0 = std::max(0.f, u - .001f), u1 = std::min(1.f, u + .001f);
+  return norm((center(u1) - center(u0)) * (float)dir);
+}
+// Returns +1 on west boost pad heading +X, -1 on east boost pad heading -X, else 0.
+static inline int boostHit(vec3 p, vec3 v) {
+  if (p.y > BASE_Y + .75f) return 0;
+  if (p.x >= -PAD_X1 && p.x <= -PAD_X0 && fabsf(p.z - Z_IN) <= HW - .15f && v.x > 1.5f) return 1;
+  if (p.x >= PAD_X0 && p.x <= PAD_X1 && fabsf(p.z - Z_OUT) <= HW - .15f && v.x < -1.5f) return -1;
+  return 0;
+}
+// Returns +1 entering loop from west (+X on Z_IN), -1 from east (-X on Z_OUT), else 0.
+static inline int entryHit(vec3 p, vec3 v, float &latOut) {
+  if (p.y > BASE_Y + .85f) return 0;
+  if (p.x >= -1.0f && p.x <= 1.6f && fabsf(p.z - Z_IN) <= HW - .10f && v.x > 3.5f) {
+    latOut = clampf(p.z - Z_IN, -(HW - .35f), HW - .35f);
+    return 1;
+  }
+  if (p.x >= -1.6f && p.x <= 1.0f && fabsf(p.z - Z_OUT) <= HW - .10f && v.x < -3.5f) {
+    latOut = clampf(p.z - Z_OUT, -(HW - .35f), HW - .35f);
+    return -1;
+  }
+  return 0;
+}
+}  // namespace StuntLoop
+
 // Broadway: a straight cut from Columbus Circle to Herald Square, one way downtown.
 static const vec2 BWAY_A{264, -912}, BWAY_B{616, 988};
 static const float BWAY_HW = 7, BWAY_WALK = 4.5f;
@@ -4762,7 +4813,7 @@ struct RoadMap {
       std::sort(k.begin(), k.end());
       for (size_t q = 0; q + 1 < k.size(); q++) {
         float x0 = k[q].first, x1 = k[q + 1].first;
-        if ((n == 47 && x0 == avX(A10)) || (n == 41 && x0 == avX(A6))) continue;
+        if ((n == 47 && x0 == avX(A10)) || (n == 45 && x0 == avX(A10)) || (n == 41 && x0 == avX(A6))) continue;
         if (n == 57 && x1 <= avX(A10) + 1) continue;
         if (x1 - x0 > AV_P + 1) continue;
         vec3 a = node[k[q].second].p, b = node[k[q + 1].second].p;
@@ -5670,7 +5721,7 @@ struct Kit {
 
   inline static vec4 tPolice, tTaxi, tPlate, tMail, tNews[4], tPay, tOneWay, tMetro, tBus, tAds[8], tTags[8], tPosters[12], tMural, tGraf, tGhost[3], tBoard,
       tHot, tWork, tMenu, tCabDoor, tPoliceDoor, tVan, tTruck, tBlade[8], tPole[2], tBanner, tBanner2, tDock, tSteel, tFlag, tDJ, tShuttle, tChalk[2], tCrown,
-      tFresh, tMeter, tCD, tHydro;
+      tFresh, tMeter, tCD, tHydro, tLoopClosed, tLoopBanner, tLoopBoost;
   static vec3 mix3(unsigned a, unsigned b, float t) { return lerp(rgb(a), rgb(b), t); }
   static unsigned hex(vec3 c) { return (unsigned)(sat(c.x) * 255) << 16 | (unsigned)(sat(c.y) * 255) << 8 | (unsigned)(sat(c.z) * 255); }
   static void banded(Paint &p, const char *s, const char *font, float size, float x, float y, unsigned lo, unsigned hi, float maxW, float rot,
@@ -6316,6 +6367,27 @@ struct Kit {
       p.fill(0xb3141b, 8, 60, 84, 32);
       p.text("EXPIRED", F_HELV, 18, 50, 76, 0xffffff, 78);
       p.text("25c 15MIN", F_HELV, 16, 50, 36, 0x111111, 84);
+    });
+    tLoopClosed = A.add(360, 110, [](Paint &p) {
+      p.all(0xf2f0ea);
+      p.frame(0xd03814, 7, 7);
+      p.fill(0xd03814, 14, 86, 332, 12);
+      p.fill(0x181a1e, 14, 12, 332, 22);
+      p.text("ROAD CLOSED", F_IMPACT, 48, 180, 62, 0x181a1e, 310);
+      p.text("STUNT ZONE - NO CARS", F_COND, 19, 180, 23, 0xffd040, 310);
+    });
+    tLoopBanner = A.add(640, 120, [](Paint &p) {
+      p.all(0x141822);
+      p.fill(0xff7818, 0, 0, 640, 14);
+      p.fill(0xff7818, 0, 106, 640, 14);
+      p.fill(0xffe040, 0, 14, 640, 5);
+      p.fill(0xffe040, 0, 101, 640, 5);
+      p.text("MEGA LOOP", F_IMPACT, 76, 320, 64, 0xffffff, 560, 0, 0xff5a10, 6);
+    });
+    tLoopBoost = A.add(380, 110, [](Paint &p) {
+      p.all(0x121820);
+      p.frame(0xff7a18, 6, 6);
+      p.text("ROCKET BOOST >>>", F_COND, 44, 190, 58, 0x40f0ff, 340, 0, 0x102838, 4);
     });
   }
 
@@ -12948,7 +13020,8 @@ struct Kit {
         };
         if (L > 9)
           for (float d : {2.9f, L - 2.9f}) cut.push_back({d - .8f, d + .8f});
-        bool shut = ramp57(s, (s.a.x + s.b.x) * .5f) || (b.i == A10 && b.special == BK_SKATE && s.st == 47);
+        bool loopSt = (b.i == A10 && s.st == 45);
+        bool shut = ramp57(s, (s.a.x + s.b.x) * .5f) || (b.i == A10 && b.special == BK_SKATE && s.st == 47) || loopSt;
         busy.push_back({0, 4.2f});
         busy.push_back({L - 4.2f, L});
         kerb.push_back({0, 6.5f});
@@ -13043,8 +13116,9 @@ struct Kit {
             } else
               h += 1.7f;
           for (float d = 15; d < L - 9; d += ave ? 26 : 31)
-            for (int k = 0; k < 5; k++)
-              if (put(PR_LAMP, d + k * 1.3f, .5f, ny, .5f)) break;
+            if (!(loopSt && fabsf(at(d, 0).x) < 28.f))
+              for (int k = 0; k < 5; k++)
+                if (put(PR_LAMP, d + k * 1.3f, .5f, ny, .5f)) break;
           for (int k = 0; k < 2; k++)
             if (r.chance(ave ? .8f : .45f)) put(PR_TRASH, k ? L - 5.2f : 5.2f, .7f, 0, .5f);
           if (ave) {
@@ -13070,7 +13144,7 @@ struct Kit {
           float td = green ? 9.5f : ds == DS_MIDTOWN ? 13.f : 17.f;
           if (s.av == A7 || s.av == A8 || s.bway || (ds == DS_GARMENT && !ave)) td = 26;
           for (float d = r.r(6, 10); d < L - 6; d += td * r.r(.85f, 1.2f))
-            if (r.chance(.88f)) put(PR_TREE_A + r.i(3), d, 1.0f, r.r(0, 6), .85f);
+            if (!(loopSt && fabsf(at(d, 0).x) < 28.f) && r.chance(.88f)) put(PR_TREE_A + r.i(3), d, 1.0f, r.r(0, 6), .85f);
           if (!ave && !shut)
             for (int k = 0; k < 4; k++)
               if (r.chance(green ? .55f : .4f)) put(PR_GARBAGE, r.r(8, L - 8), .75f, yawTo(s.d) + (r.chance(.5f) ? PI : 0), 1.0f);
@@ -27718,6 +27792,265 @@ struct Kit {
           if (!((r + c) & 1)) star(p, 0xf0ece2, (c + 1) * cw / 10, 500 - ch + (r + 1) * ch / 12, 6.4f, 5, .42f, 0);
     });
   }
+  void stuntLoopNear() {
+    namespace SL = StuntLoop;
+    MB m = mb();
+    const Finish ply = S(0xc49a62, M_PLY, .52f);
+    const Finish wood = S(0x7c5a36, M_WOOD, .82f);
+    const Finish rim = S(0x684a2d, M_WOOD, .85f);
+    const Finish steel = S(0xb4bac0, M_METAL, .36f, 0, .82f);
+    const Finish legSteel = S(0x969ea6, M_METAL, .42f, 0, .75f);
+    const Finish foot = S(0x8e9296, M_STONE, .85f);
+    const Finish stripeY = S(0xe8bc30, M_PAINT, .55f);
+    const Finish stripeR = S(0xd44620, M_PAINT, .55f);
+    const int N = 72;
+    const float th = .16f, trussH = .72f, arcLen = TAU * SL::R;
+
+    // 1. Giant 360-degree helix plywood track + outer timber backing + side rims (render-only so physics never snags).
+    auto addStrip = [&](float rOff, float z0, float z1, bool flipN, Finish fin, float uvScale) {
+      m.st = fin;
+      for (int i = 0; i < N; i++) {
+        float u0 = i / (float)N, u1 = (i + 1) / (float)N;
+        vec3 n0 = SL::normal(u0), n1 = SL::normal(u1);
+        vec3 c0 = SL::center(u0) + n0 * rOff, c1 = SL::center(u1) + n1 * rOff;
+        vec3 p00 = c0 + vec3{0, 0, z0}, p01 = c0 + vec3{0, 0, z1};
+        vec3 p11 = c1 + vec3{0, 0, z1}, p10 = c1 + vec3{0, 0, z0};
+        vec3 vn0 = flipN ? -n0 : n0, vn1 = flipN ? -n1 : n1;
+        uint32_t v0 = m.vert(p00, vn0, {u0 * arcLen * uvScale, z0});
+        uint32_t v1 = m.vert(p01, vn0, {u0 * arcLen * uvScale, z1});
+        uint32_t v2 = m.vert(p11, vn1, {u1 * arcLen * uvScale, z1});
+        uint32_t v3 = m.vert(p10, vn1, {u1 * arcLen * uvScale, z0});
+        if (!flipN) {
+          m.tri(v0, v1, v2);
+          m.tri(v0, v2, v3);
+        } else {
+          m.tri(v0, v3, v2);
+          m.tri(v0, v2, v1);
+        }
+      }
+    };
+    addStrip(0.f, -SL::HW, SL::HW, false, ply, 1.f);
+    addStrip(-th, -SL::HW, SL::HW, true, wood, 1.f);
+    addStrip(.008f, -SL::HW + .10f, -SL::HW + .20f, false, stripeY, 1.f);
+    addStrip(.008f, SL::HW - .20f, SL::HW - .10f, false, stripeY, 1.f);
+    addStrip(.008f, -.05f, .05f, false, stripeR, 1.f);
+
+    m.st = rim;
+    for (int i = 0; i < N; i++) {
+      float u0 = i / (float)N, u1 = (i + 1) / (float)N;
+      vec3 n0 = SL::normal(u0), n1 = SL::normal(u1);
+      vec3 c0 = SL::center(u0), c1 = SL::center(u1);
+      for (float s : {-1.f, 1.f}) {
+        vec3 o{0, 0, s * SL::HW};
+        vec3 in0 = c0 + o, out0 = c0 - n0 * th + o;
+        vec3 in1 = c1 + o, out1 = c1 - n1 * th + o;
+        if (s > 0)
+          m.quad(in0, out0, out1, in1);
+        else
+          m.quad(in0, in1, out1, out0);
+      }
+    }
+
+    // 2. Galvanized steel truss chords, radial struts, diagonal braces & under-deck cross ribs.
+    m.st = steel;
+    for (int i = 0; i < N; i++) {
+      float u0 = i / (float)N, u1 = (i + 1) / (float)N;
+      vec3 n0 = SL::normal(u0), n1 = SL::normal(u1);
+      vec3 c0 = SL::center(u0), c1 = SL::center(u1);
+      for (float s : {-1.f, 1.f}) {
+        float zs = s * (SL::HW + .14f);
+        vec3 a0 = c0 - n0 * (th + .03f) + vec3{0, 0, zs};
+        vec3 a1 = c1 - n1 * (th + .03f) + vec3{0, 0, zs};
+        vec3 b0 = c0 - n0 * (th + trussH) + vec3{0, 0, zs};
+        vec3 b1 = c1 - n1 * (th + trussH) + vec3{0, 0, zs};
+        m.cyl(a0, a1, .052f, .052f, 8, false);
+        m.cyl(b0, b1, .062f, .062f, 8, false);
+        if (i % 2 == 0) m.cyl(a0, b0, .036f, .036f, 6, false);
+        m.cyl((i & 1) ? a0 : b0, (i & 1) ? b1 : a1, .028f, .028f, 6, false);
+      }
+      if (i % 3 == 0) {
+        vec3 l0 = c0 - n0 * (th + .04f) + vec3{0, 0, -(SL::HW + .14f)};
+        vec3 r0 = c0 - n0 * (th + .04f) + vec3{0, 0, (SL::HW + .14f)};
+        m.cyl(l0, r0, .042f, .042f, 6, false);
+      }
+    }
+
+    // 3. Heavy steel A-frame / scaffold support towers anchored strictly outside both riding lanes.
+    const float legAngles[] = {.55f, 1.05f, TAU - 1.05f, TAU - .55f};
+    for (float a : legAngles) {
+      float u = a / TAU;
+      vec3 c = SL::center(u), n = SL::normal(u);
+      vec3 outer = c - n * (th + trussH);
+      for (int s : {-1, 1}) {
+        float topZ = c.z + s * (SL::HW + .14f);
+        float botZ = s < 0 ? (SL::Z_IN - SL::HW - .95f) : (SL::Z_OUT + SL::HW + .95f);
+        float botX = outer.x + (outer.x < 0 ? -1.1f : 1.1f);
+        vec3 pTop{outer.x, outer.y, topZ};
+        vec3 pBot{botX, .14f, botZ};
+        vec3 pFoot{botX, 0, botZ};
+        vec3 pMid = lerp(pTop, pBot, .5f);
+        vec3 pInner{outer.x, std::max(.14f, outer.y * .45f), botZ};
+        m.st = legSteel;
+        m.cyl(pTop, pBot, .072f, .082f, 8, false);
+        m.cyl({outer.x, .14f, botZ}, pInner, .062f, .062f, 8, false);
+        m.cyl(pMid, pInner, .044f, .044f, 6, false);
+        m.st = foot;
+        m.box(pFoot + vec3{0, .12f, 0}, {.34f, .12f, .34f});
+        solidBox({pFoot.x - .34f, 0, pFoot.z - .34f}, {pFoot.x + .34f, 2.2f, pFoot.z + .34f}, SF_CONCRETE, true);
+      }
+    }
+    // Cross-bracing connecting paired west and east support legs on each flank.
+    m.st = legSteel;
+    for (int sideX : {-1, 1}) {
+      float u0 = (sideX > 0 ? .55f : TAU - 1.05f) / TAU;
+      float u1 = (sideX > 0 ? 1.05f : TAU - .55f) / TAU;
+      vec3 o0 = SL::center(u0) - SL::normal(u0) * (th + trussH);
+      vec3 o1 = SL::center(u1) - SL::normal(u1) * (th + trussH);
+      for (int s : {-1, 1}) {
+        float bz = s < 0 ? (SL::Z_IN - SL::HW - .95f) : (SL::Z_OUT + SL::HW + .95f);
+        vec3 a0{o0.x + sideX * 1.1f, .25f, bz}, a1{o1.x + sideX * 1.1f, .25f, bz};
+        vec3 b0{o0.x + sideX * .55f, o0.y * .5f, bz}, b1{o1.x + sideX * .55f, o1.y * .5f, bz};
+        m.cyl(a0, a1, .045f, .045f, 6, false);
+        m.cyl(b0, b1, .045f, .045f, 6, false);
+        m.cyl(a0, b1, .034f, .034f, 6, false);
+        m.cyl(a1, b0, .034f, .034f, 6, false);
+      }
+    }
+
+    // 4. Solid wooden approach & exit runways + entry wedges.
+    auto buildRunway = [&](float x0, float x1, float zc) {
+      m.st = wood;
+      m.bbox({x0, 0, zc - SL::HW}, {x1, SL::BASE_Y, zc + SL::HW}, 8);
+      m.st = ply;
+      m.quad({x0, SL::BASE_Y, zc - SL::HW}, {x0, SL::BASE_Y, zc + SL::HW}, {x1, SL::BASE_Y, zc + SL::HW}, {x1, SL::BASE_Y, zc - SL::HW});
+      solidBox({x0, 0, zc - SL::HW}, {x1, SL::BASE_Y, zc + SL::HW}, SF_WOOD, false);
+      // Center painted line
+      m.st = stripeY;
+      m.quad({x0, SL::BASE_Y + .006f, zc - .07f}, {x0, SL::BASE_Y + .006f, zc + .07f}, {x1, SL::BASE_Y + .006f, zc + .07f}, {x1, SL::BASE_Y + .006f, zc - .07f});
+    };
+    buildRunway(-SL::RUN_LEN, 0.f, SL::Z_IN);
+    buildRunway(0.f, SL::RUN_LEN, SL::Z_OUT);
+
+    // West entry wedge: rises 0 -> BASE_Y along +X on Z_IN.
+    {
+      float x0 = -SL::RUN_LEN - SL::RAMP_LEN, x1 = -SL::RUN_LEN, z0 = SL::Z_IN - SL::HW, z1 = SL::Z_IN + SL::HW;
+      m.st = ply;
+      m.quad({x0, 0, z0}, {x0, 0, z1}, {x1, SL::BASE_Y, z1}, {x1, SL::BASE_Y, z0});
+      m.st = wood;
+      m.tri(m.vert({x0, 0, z1}, {0, 0, 1}, {0, 0}), m.vert({x1, 0, z1}, {0, 0, 1}, {SL::RAMP_LEN, 0}), m.vert({x1, SL::BASE_Y, z1}, {0, 0, 1}, {SL::RAMP_LEN, SL::BASE_Y}));
+      m.tri(m.vert({x0, 0, z0}, {0, 0, -1}, {0, 0}), m.vert({x1, SL::BASE_Y, z0}, {0, 0, -1}, {SL::RAMP_LEN, SL::BASE_Y}), m.vert({x1, 0, z0}, {0, 0, -1}, {SL::RAMP_LEN, 0}));
+      m.st = S(0xb8bcc0, M_METAL, .35f, 0, .9f);
+      m.quad({x0 - .18f, .005f, z0}, {x0 - .18f, .005f, z1}, {x0, .01f, z1}, {x0, .01f, z0});
+      solid(SOL_WEDGE, {(x0 + x1) * .5f, 0, SL::Z_IN}, {SL::RAMP_LEN * .5f, 0, SL::HW}, 0, 0, 0, SL::BASE_Y, SF_WOOD, true);
+    }
+    // East entry/exit wedge: rises 0 -> BASE_Y along -X on Z_OUT.
+    {
+      float x0 = SL::RUN_LEN, x1 = SL::RUN_LEN + SL::RAMP_LEN, z0 = SL::Z_OUT - SL::HW, z1 = SL::Z_OUT + SL::HW;
+      m.st = ply;
+      m.quad({x0, SL::BASE_Y, z0}, {x0, SL::BASE_Y, z1}, {x1, 0, z1}, {x1, 0, z0});
+      m.st = wood;
+      m.tri(m.vert({x0, 0, z1}, {0, 0, 1}, {0, 0}), m.vert({x1, 0, z1}, {0, 0, 1}, {SL::RAMP_LEN, 0}), m.vert({x0, SL::BASE_Y, z1}, {0, 0, 1}, {0, SL::BASE_Y}));
+      m.tri(m.vert({x0, 0, z0}, {0, 0, -1}, {0, 0}), m.vert({x0, SL::BASE_Y, z0}, {0, 0, -1}, {0, SL::BASE_Y}), m.vert({x1, 0, z0}, {0, 0, -1}, {SL::RAMP_LEN, 0}));
+      m.st = S(0xb8bcc0, M_METAL, .35f, 0, .9f);
+      m.quad({x1, .01f, z0}, {x1, .01f, z1}, {x1 + .18f, .005f, z1}, {x1 + .18f, .005f, z0});
+      solid(SOL_WEDGE, {(x0 + x1) * .5f, 0, SL::Z_OUT}, {SL::RAMP_LEN * .5f, 0, SL::HW}, PI, 0, 0, SL::BASE_Y, SF_WOOD, true);
+    }
+    // Low wooden outer guide curbs with steel coping strips on each runway.
+    auto buildCurb = [&](float x0, float x1, float zc) {
+      m.st = wood;
+      m.bbox({x0, 0, zc - .08f}, {x1, SL::BASE_Y + .14f, zc + .08f});
+      m.st = steel;
+      m.bbox({x0, SL::BASE_Y + .14f, zc - .09f}, {x1, SL::BASE_Y + .17f, zc + .09f});
+      solidBox({x0, 0, zc - .08f}, {x1, SL::BASE_Y + .17f, zc + .08f}, SF_WOOD, true);
+      rail({{x0, SL::BASE_Y + .17f, zc}, {x1, SL::BASE_Y + .17f, zc}}, SF_METAL, "Loop Guide Rail");
+    };
+    buildCurb(-SL::RUN_LEN, -1.f, SL::Z_IN - SL::HW - .08f);
+    buildCurb(1.f, SL::RUN_LEN, SL::Z_OUT + SL::HW + .08f);
+
+    // 5. Static Rocket Boost Pads + overhead "ROCKET BOOST >>>" gantry.
+    auto buildPad = [&](float x0, float x1, float zc, int dir) {
+      const float py = SL::BASE_Y + .012f;
+      m.st = S(0x181c24, M_METAL, .45f, 0, .4f);
+      m.bbox({x0, SL::BASE_Y, zc - 1.48f}, {x1, py, zc + 1.48f});
+      m.st = S(0xff6b14, M_GLOW, .25f, .9f);
+      m.bbox({x0, SL::BASE_Y, zc - 1.56f}, {x1, py + .035f, zc - 1.46f});
+      m.bbox({x0, SL::BASE_Y, zc + 1.46f}, {x1, py + .035f, zc + 1.56f});
+      // Overhead steel arch outside the runway with double-sided sign.
+      float mx = (x0 + x1) * .5f, pz0 = zc - SL::HW - .38f, pz1 = zc + SL::HW + .38f;
+      m.st = legSteel;
+      m.cyl({mx, 0, pz0}, {mx, 4.7f, pz0}, .07f, .07f, 8);
+      m.cyl({mx, 0, pz1}, {mx, 4.7f, pz1}, .07f, .07f, 8);
+      m.cyl({mx, 4.55f, pz0}, {mx, 4.55f, pz1}, .065f, .065f, 8);
+      float sw = 3.2f, sh = .92f, sy = 4.05f;
+      if (dir > 0)
+        sign({mx - .06f, sy, zc - sw * .5f}, {0, 0, sw}, {0, sh, 0}, tLoopBoost, .65f, {1, 1, 1}, true);
+      else
+        sign({mx + .06f, sy, zc + sw * .5f}, {0, 0, -sw}, {0, sh, 0}, tLoopBoost, .65f, {1, 1, 1}, true);
+      solidBox({mx - .12f, 0, pz0 - .12f}, {mx + .12f, 4.7f, pz0 + .12f}, SF_METAL, true);
+      solidBox({mx - .12f, 0, pz1 - .12f}, {mx + .12f, 4.7f, pz1 + .12f}, SF_METAL, true);
+    };
+    buildPad(-SL::PAD_X1, -SL::PAD_X0, SL::Z_IN, 1);
+    buildPad(SL::PAD_X0, SL::PAD_X1, SL::Z_OUT, -1);
+
+    // 6. Road-closed barriers at both ends leaving a 1.50 m center gap for skateboard, BMX and motorcycles only.
+    for (float sx : {-1.f, 1.f}) {
+      float bx = sx * SL::BAR_X;
+      jersey(bx, SL::Z - 3.55f, PI / 2, 5.6f, 0xe87018, -1);
+      jersey(bx, SL::Z + 3.55f, PI / 2, 5.6f, 0xe87018, -1);
+      // Curb-edge steel bollards preventing cars from hopping the sidewalk around the barriers.
+      for (float bz : {SL::Z - 7.4f, SL::Z + 7.4f}) {
+        m.st = S(0xe89818, M_METAL, .4f, 0, .5f);
+        m.cyl({bx, CURB, bz}, {bx, CURB + .95f, bz}, .14f, .14f, 10);
+        solidBox({bx - .15f, CURB, bz - .15f}, {bx + .15f, CURB + .95f, bz + .15f}, SF_METAL, true);
+      }
+      // Double-sided ROAD CLOSED signs above each jersey barrier.
+      for (float bz : {SL::Z - 3.55f, SL::Z + 3.55f}) {
+        m.st = legSteel;
+        for (float dz : {-.9f, .9f}) m.cyl({bx, .75f, bz + dz}, {bx, 2.25f, bz + dz}, .04f, .04f, 6);
+        sign({bx - .05f, 1.45f, bz - 1.25f}, {0, 0, 2.5f}, {0, .78f, 0}, tLoopClosed, .15f, {1, 1, 1}, true);
+        sign({bx + .05f, 1.45f, bz + 1.25f}, {0, 0, -2.5f}, {0, .78f, 0}, tLoopClosed, .15f, {1, 1, 1}, true);
+      }
+      // Overhead MEGA LOOP banner arch spanning the closed street.
+      m.st = legSteel;
+      float gz0 = SL::Z - 6.6f, gz1 = SL::Z + 6.6f;
+      m.cyl({bx, 0, gz0}, {bx, 5.3f, gz0}, .10f, .09f, 8);
+      m.cyl({bx, 0, gz1}, {bx, 5.3f, gz1}, .10f, .09f, 8);
+      m.cyl({bx, 5.15f, gz0}, {bx, 5.15f, gz1}, .08f, .08f, 8);
+      sign({bx - .06f, 4.15f, SL::Z - 3.6f}, {0, 0, 7.2f}, {0, 1.35f, 0}, tLoopBanner, .35f, {1, 1, 1}, true);
+      sign({bx + .06f, 4.15f, SL::Z + 3.6f}, {0, 0, -7.2f}, {0, 1.35f, 0}, tLoopBanner, .35f, {1, 1, 1}, true);
+      // Flanking traffic cones marking the narrow player-only entry gap.
+      for (float dz : {-1.1f, 1.1f}) prop(PR_CONE, {bx + sx * 1.4f, 0, SL::Z + dz}, 0);
+      roadSign(bx + sx * 2.2f, SL::Z - 5.2f, sx < 0 ? PI : 0);
+    }
+  }
+  void stuntLoopFar() {
+    namespace SL = StuntLoop;
+    MB m = mb();
+    const int N = 24;
+    const float th = .22f, trussH = .75f;
+    m.st = S(0xc49a62, M_PLY, .58f);
+    for (int i = 0; i < N; i++) {
+      float u0 = i / (float)N, u1 = (i + 1) / (float)N;
+      vec3 c0 = SL::center(u0), c1 = SL::center(u1);
+      vec3 n0 = SL::normal(u0), n1 = SL::normal(u1);
+      uint32_t v0 = m.vert(c0 + vec3{0, 0, -SL::HW}, n0, {0, 0});
+      uint32_t v1 = m.vert(c0 + vec3{0, 0, SL::HW}, n0, {0, 1});
+      uint32_t v2 = m.vert(c1 + vec3{0, 0, SL::HW}, n1, {1, 1});
+      uint32_t v3 = m.vert(c1 + vec3{0, 0, -SL::HW}, n1, {1, 0});
+      m.tri(v0, v1, v2);
+      m.tri(v0, v2, v3);
+    }
+    m.st = S(0xb4bac0, M_METAL, .40f, 0, .75f);
+    for (int i = 0; i < N; i++) {
+      float u0 = i / (float)N, u1 = (i + 1) / (float)N;
+      vec3 p0 = SL::center(u0) - SL::normal(u0) * (th + trussH);
+      vec3 p1 = SL::center(u1) - SL::normal(u1) * (th + trussH);
+      for (float s : {-1.f, 1.f}) m.cyl(p0 + vec3{0, 0, s * SL::HW}, p1 + vec3{0, 0, s * SL::HW}, .11f, .11f, 6, false);
+    }
+    m.st = S(0x8a653c, M_WOOD, .82f);
+    m.bbox({-SL::RUN_LEN, 0, SL::Z_IN - SL::HW}, {0, SL::BASE_Y, SL::Z_IN + SL::HW});
+    m.bbox({0, 0, SL::Z_OUT - SL::HW}, {SL::RUN_LEN, SL::BASE_Y, SL::Z_OUT + SL::HW});
+  }
   void waterFar() {
     MB m = mb();
     m.st = S(0x2a4a50, M_RIVER, .05f, 0, .3f);
@@ -27730,7 +28063,7 @@ struct Kit {
 // ---- the loaded city ---------------------------------------------------------
 static void paintBikes();
 static void paintPlaces();
-enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_WATER };
+enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_WATER, TK_LOOP };
 struct Tile {
   enum State { EMPTY, QUEUED, BUILT, LIVE };
   int id = 0;
@@ -28018,6 +28351,7 @@ struct World {
     for (int j = 0; j < 20; j++)
       for (int i = 0; i < 4; i++) addTile(TK_JERSEY, i, j, -1960 + 175.f * i, -1960 + 175.f * (i + 1), -1500 + 135.f * j, -1500 + 135.f * (j + 1));
     addTile(TK_WATER, 0, 0, MAP_X0 - 1500, MAP_X1 + 1500, MAP_Z0 - 1500, MAP_Z1 + 1500);
+    addTile(TK_LOOP, 0, 0, avX(A10), avX(A9), stZ(45) - 10, stZ(45) + 10);
   }
   static void buildNear(const Tile &t, Kit &k) {
     switch (t.kind) {
@@ -28042,6 +28376,9 @@ struct World {
         break;
       case TK_JERSEY:
         k.jerseyNear(t.x0, t.x1, t.z0, t.z1);
+        break;
+      case TK_LOOP:
+        k.stuntLoopNear();
         break;
       default:
         break;
@@ -28075,6 +28412,9 @@ struct World {
         break;
       case TK_WATER:
         k.waterFar();
+        break;
+      case TK_LOOP:
+        k.stuntLoopFar();
         break;
     }
   }
@@ -46001,7 +46341,7 @@ static void bikeBail(const char *why);
 static void bikeNote(const char *s);  // a small message that scores nothing
 
 static const float BG = 11.2f;  // gravity, the same as the skateboard's
-enum BikeMode { BM_ROLL, BM_QUARTER, BM_AIR, BM_GRIND, BM_WALL, BM_TUMBLE };
+enum BikeMode { BM_ROLL, BM_QUARTER, BM_AIR, BM_GRIND, BM_WALL, BM_TUMBLE, BM_LOOP };
 enum BikePose { BZ_NONE, BZ_SUPERMAN, BZ_CANCAN, BZ_NOHAND, BZ_NOFOOT, BZ_XUP, BZ_HEEL, BZ_NACNAC, BZ_CLIFF, BZ_LAZY, BZ_TABLE, BZ_BARSPIN, BZ_WHIP };
 struct BikeTune {
   float lean, leanK, steer, accel, turn, balance, spin, flip, wall, drop;
@@ -46042,6 +46382,8 @@ struct Bike {
   int over = -1;
   quat lastQ;  // fling: how fast the rider leaves the bike when he is thrown; he keeps most of his speed when it stops dead. over: the car he goes over, or -1
   float railYaw = 0, railLean = 0, sleep = 0, cam = 0;
+  float boostT = 0, boostCd = 0, loopU = 0, loopV = 0, loopLat = 0, loopCd = 0, shake = 0, boostFx = 0;
+  int boostDir = 1, loopDir = 1;
 };
 static Bike gBikes[VEH_MAX];
 static struct {
@@ -46390,12 +46732,14 @@ struct BikeSim {  // one tick of one bike
       if (b.man > 0) a *= .45f;
     } else if (drive && in.thr < 0 && sp > -1.6f)
       a = sp > .3f ? 0 : -2.5f;
+    if (b.boostT > 0 && sp < 32.f && in.brk < .3f) a = std::max(a, 24.f * sat(b.boostT));
     bool burn = !bmx && c.driver >= 0 && in.thr > .5f && (in.brk > .3f || in.hand) && asp < 2.2f && on[1];
     if (burn) {
       a = 0;
       sp = damp(sp, .4f, 6, dt);
     }
     dec += (bmx ? .18f : in.thr > 0 ? .1f : .9f) + (s.power * 1000 / s.mass / (s.vmax * s.vmax * s.vmax)) * asp * asp;
+    if (b.boostT > 0) dec *= .25f;
     if (!burn)
       dec += (in.thr < 0 && sp > .3f ? .5f * s.brake * BG : 0) +
              in.brk * s.brake * BG * mu *
@@ -46512,7 +46856,97 @@ struct BikeSim {  // one tick of one bike
       return;
     }
     rollExtras(burn, lock2, w[1].surf, on);
+    if (me && b.boostCd <= 0) {
+      if (int bd = StuntLoop::boostHit(c.p, c.v)) {
+        b.boostT = 2.6f;
+        b.boostCd = 1.2f;
+        b.boostDir = bd;
+        b.yaw = bd > 0 ? 0.f : PI;
+        b.s = std::max(b.s, 18.f);
+        b.vl = 0;
+        bikeSfx(c, SX_BACKFIRE, .9f, 1.15f);
+        bikeSfx(c, SX_BLOWER, .85f, 1.25f);
+        bikeNote("ROCKET BOOST!");
+        b.shake = std::max(b.shake, .55f);
+      }
+    }
+    float lat = 0;
+    if (me && b.loopCd <= 0) {
+      if (int ld = StuntLoop::entryHit(c.p, c.v, lat)) {
+        b.mode = BM_LOOP;
+        b.loopDir = ld;
+        b.loopU = ld > 0 ? 0.f : 1.f;
+        b.loopV = std::max(3.5f, fabsf(c.v.x));
+        b.loopLat = lat;
+        b.man = 0;
+        b.ln = b.lnV = b.bank = b.thV = b.yawV = b.vl = b.vy = 0;
+        b.yaw = ld > 0 ? 0.f : PI;
+        b.cam = b.yaw;
+        bikeCue(2);
+        bikeSfx(c, SX_WHOOSH, .8f, .9f);
+        return;
+      }
+    }
     if (b.mode == BM_ROLL) quarterEntry(w);
+  }
+  void loop() {
+    float a = b.loopU * TAU;
+    if (b.boostT > 0 && b.loopV < 31.f) b.loopV += 8.f * dt;
+    b.loopV += (-BG * sinf(a) * (float)b.loopDir - .04f * b.loopV) * dt;
+    b.loopU += ((float)b.loopDir * b.loopV / (TAU * StuntLoop::R)) * dt;
+    b.loopLat = damp(b.loopLat, 0.f, 1.8f, dt);
+    vec3 T = StuntLoop::tangent(b.loopU, b.loopDir), N = StuntLoop::normal(b.loopU);
+    c.p = StuntLoop::pos(b.loopU, b.loopLat);
+    c.v = T * b.loopV;
+    c.q = qbasis(T, N);
+    b.s = b.loopV;
+    c.contact[0] = c.contact[2] = true;
+    b.shake = std::max(b.shake, .30f + .45f * sat((b.loopV - 10.f) / 22.f));
+
+    // Realistic fall-off check if too slow near the top.
+    float aNow = b.loopU * TAU;
+    float nAcc = b.loopV * b.loopV / StuntLoop::R + BG * cosf(aNow);
+    bool high = cosf(aNow) < .15f;
+    bool stalled = b.loopV < 1.5f && c.p.y > StuntLoop::BASE_Y + 2.8f;
+    if ((high && nAcc < 0.f) || stalled) {
+      c.v = T * std::max(0.f, b.loopV) + N * 1.8f;
+      b.fling = c.v;
+      b.boostT = 0;
+      b.loopCd = 1.f;
+      thrown(std::max(6.f, fabsf(b.loopV)), "Too slow for the loop!", {0, -1, 0}, T * 2.5f);
+      return;
+    }
+    // Rolled back out the entry ramp near the bottom.
+    if (b.loopV < 0.f && ((b.loopDir > 0 && b.loopU <= 0.f) || (b.loopDir < 0 && b.loopU >= 1.f))) {
+      float endU = b.loopDir > 0 ? 0.f : 1.f;
+      c.p = StuntLoop::pos(endU, b.loopLat);
+      b.yaw = b.cam = b.loopDir > 0 ? 0.f : PI;
+      b.th = b.ln = b.bank = 0;
+      b.s = b.loopV;
+      c.v = vec3{(float)b.loopDir * b.loopV, 0, 0};
+      c.q = qaxis({0, 1, 0}, -b.yaw);
+      b.mode = BM_ROLL;
+      b.loopCd = .6f;
+      return;
+    }
+    // Clean 360-degree completion!
+    if ((b.loopDir > 0 && b.loopU >= 1.f) || (b.loopDir < 0 && b.loopU <= 0.f)) {
+      float endU = b.loopDir > 0 ? 1.f : 0.f;
+      c.p = StuntLoop::pos(endU, b.loopLat) + vec3{(float)b.loopDir * .25f, 0, 0};
+      b.yaw = b.cam = b.loopDir > 0 ? 0.f : PI;
+      b.th = b.ln = b.bank = 0;
+      b.s = b.loopV;
+      c.v = vec3{(float)b.loopDir * b.loopV, 0, 0};
+      c.q = qaxis({0, 1, 0}, -b.yaw);
+      b.mode = BM_ROLL;
+      b.loopCd = 1.2f;
+      b.shake = std::max(b.shake, .55f);
+      bikeTrick("360° MEGA LOOP", 5000, true);
+      bikeLand(true);
+      bikeSfx(c, SX_CHEER, .9f);
+      bikeSfx(c, SX_PASSED, .75f);
+      return;
+    }
   }
   void balance(float &sp, const bool *on) {
     bool key = c.in.lean > .5f && c.driver >= 0;
@@ -47444,11 +47878,12 @@ struct BikeSim {  // one tick of one bike
     if (air_ || b.mode == BM_GRIND) vis = c.in.steer * .15f;
     c.steer = damp(c.steer, clampf(vis, -t.steer, t.steer), 14, dt);
     c.lean = b.ln + b.bank;
-    b.cam = lerpAng(b.cam,
-                    len(flat(c.v)) > 2 && b.mode != BM_TUMBLE ? atan2f(c.v.z, c.v.x) + (b.mode == BM_ROLL && b.s < 0 && !b.rev ? PI : 0)
-                    : b.mode == BM_ROLL                       ? b.yaw
-                                                              : b.cam,
-                    1 - expf(-(b.vert ? 1.f : 7.f) * dt));
+    b.cam = b.mode == BM_LOOP ? (b.loopDir > 0 ? 0.f : PI)
+                            : lerpAng(b.cam,
+                                      len(flat(c.v)) > 2 && b.mode != BM_TUMBLE ? atan2f(c.v.z, c.v.x) + (b.mode == BM_ROLL && b.s < 0 && !b.rev ? PI : 0)
+                                      : b.mode == BM_ROLL                       ? b.yaw
+                                                                                : b.cam,
+                                      1 - expf(-(b.vert ? 1.f : 7.f) * dt));
     bool burn = b.burn > 0;
     c.spin[0] += b.s / s.wheelR * dt;
     c.spin[2] += (burn ? 45.f : b.slid ? 0 : b.s / s.wheelR + (air_ && !bmx ? c.in.thr * 20 : 0)) * dt;
@@ -47549,6 +47984,26 @@ struct BikeSim {  // one tick of one bike
       b.restill = 0;
     b.barAsk = hit(K_KICK) ? .22f : b.barAsk - dt;
     b.whipAsk = hit(K_HEEL) ? .22f : b.whipAsk - dt;  // a tap just before take-off still counts
+    b.shake = damp(b.shake, 0, 5, dt);
+    b.boostCd = std::max(0.f, b.boostCd - dt);
+    b.loopCd = std::max(0.f, b.loopCd - dt);
+    if (b.boostT > 0) {
+      b.boostT = std::max(0.f, b.boostT - dt);
+      if (b.mode == BM_ROLL || b.mode == BM_LOOP) {
+        b.boostFx += dt;
+        if (b.boostFx >= .018f) {
+          b.boostFx = 0;
+          vec3 tail = c.p - c.fwd() * .9f + c.up() * .45f;
+          vec3 jd = -c.fwd();
+          fx.fire(tail, jd * 7.f, .38f, .22f);
+          fx.sparks(tail, jd * 9.f, 3);
+          if (((int)(b.boostT * 60.f) & 1) == 0) fx.smoke(tail, jd * 3.5f, .46f, .25f, .55f);
+        }
+        b.shake = std::max(b.shake, .32f + .26f * sat(b.boostT / 1.5f));
+      }
+    } else if (me && b.mode == BM_ROLL && fabsf(b.s) > 16.f) {
+      b.shake = std::max(b.shake, .28f * sat((fabsf(b.s) - 16.f) / 18.f));
+    }
     if (!asleep) switch (b.mode) {
         case BM_ROLL:
           roll();
@@ -47565,11 +48020,14 @@ struct BikeSim {  // one tick of one bike
         case BM_WALL:
           wall();
           break;
+        case BM_LOOP:
+          loop();
+          break;
         default:
           tumble();
       }
     if (b.mode != BM_TUMBLE) {
-      if (!(b.mode == BM_AIR && b.vert) && b.mode != BM_WALL) pose();
+      if (!(b.mode == BM_AIR && b.vert) && b.mode != BM_WALL && b.mode != BM_LOOP) pose();
       c.w = {0, -b.yawV, 0};
     }
     dress();
@@ -49555,6 +50013,7 @@ struct WalkNet {
           }
         if (best <= (int)i) continue;
         vec3 m = (c + node[corner[best].n].p) * .5f;
+        if (fabsf(m.x) < 80 && fabsf(m.z - stZ(45)) < 8) continue;
         int nd = -1;
         float nb = 30;
         for (size_t q = 0; q < gMap.node.size(); q++)
@@ -50571,6 +51030,7 @@ struct Life {
     };
     std::vector<Run> v;
     poolAt = me;
+    const float tod = hourly(gEnv.hour, .45f, .42f, .18f);
     net.near(me, 160, [&](int i) {
       const auto &l = at(i);
       if (l.kind == WalkNet::CROSS) return;
@@ -50578,18 +51038,13 @@ struct Life {
       vec3 c = l.p + l.d * clampf(q, 0, l.len);
       float off = len(flat(me - l.p - l.d * q));
       if (off > 158 || fabsf(c.y - me.y) > 14) return;
-      const bool ave = fabsf(l.d.x) < .5f;
-      float w = l.kind == WalkNet::SIDE    ? (ave ? 1.25f : .55f)
-                : l.kind == WalkNet::PLAZA ? 1.5f
-                : l.kind == WalkNet::DRIVE ? .8f
-                : l.kind == WalkNet::PIER  ? .6f
-                : l.kind == WalkNet::TOWN  ? .7f
-                                           : 1.f;
-      const int ds = districtAt(c + vec3{0, 5, 0});
-      if (l.kind == WalkNet::SIDE && inPark(l.p.x, l.p.z)) w = .6f;
-      if (ds == DS_THEATER && c.x > 264 && c.x < 616 && ave) w = c.z > -90 ? 3.2f : 2.2f;
-      if (c.x < -98 && l.kind == WalkNet::SIDE) w *= .7f;
-      v.push_back({i, w * bustle(c), q, off});
+      float w = l.kind == WalkNet::SIDE    ? .60f
+                : l.kind == WalkNet::PLAZA ? .65f
+                : l.kind == WalkNet::DRIVE ? .45f
+                : l.kind == WalkNet::PIER  ? .45f
+                : l.kind == WalkNet::TOWN  ? .50f
+                                           : .55f;
+      v.push_back({i, w * tod, q, off});
     });
     auto span = [&](const Run &u, float R) {
       if (u.off >= R) return 0.f;
@@ -50599,14 +51054,14 @@ struct Life {
     auto mass = [&](float R) {
       float m = 0;
       for (auto &u : v) m += u.w * span(u, R);
-      return m * .18f;
+      return m * .072f;
     };
     for (rIn = 74; rIn > 34 && mass(rIn) > 58; rIn -= 4) {
     }
-    wantIn = std::min(60.f, mass(rIn));
+    wantIn = std::min(22.f, mass(rIn));
     for (rOut = 150; rOut > 90 && mass(rOut) - wantIn > FAR_N - 14; rOut -= 6) {
     }
-    wantFar = std::min(FAR_N - 14.f, mass(rOut) - wantIn);
+    wantFar = std::min(55.f, std::max(0.f, mass(rOut) - wantIn));
     pool.clear();
     float sum = 0;
     for (auto &u : v)
@@ -50938,6 +51393,7 @@ struct Life {
     const auto &ps = posts();
     if (len(me - vec3{-10, 0, 10}) < 110)
       for (size_t k = 0; k < ps.size(); k++) {
+        if (k % 5 >= 2) continue;
         bool has = false;
         for (auto &n : folk()) has |= n.on && n.post == (int)k;
         if (has || !free_(ps[k].p)) continue;
@@ -50975,8 +51431,8 @@ struct Life {
         n.site = (int)k;
         s.who = i;
         n.lk = gWardrobe.put(l);
-      } else if ((s.kind == ST_SEAT || s.kind == ST_LEDGE || s.kind == ST_PICNIC || s.kind == ST_BUSSEAT) && sat_ < 16 && gEnv.rain < .4f &&
-                 r.chance((now ? .55f : .03f) * busy * (s.kind == ST_LEDGE ? .45f : 1.f))) {
+      } else if ((s.kind == ST_SEAT || s.kind == ST_LEDGE || s.kind == ST_PICNIC || s.kind == ST_BUSSEAT) && sat_ < 6 && gEnv.rain < .4f &&
+                 r.chance((now ? .55f : .03f) * .4f * busy * (s.kind == ST_LEDGE ? .45f : 1.f))) {
         int i = settle(s.p, s.yaw, M_SIT, r.chance(.25f) ? AC_PAPER : r.chance(.2f) ? AC_BUY : AC_REST);
         if (i < 0) return;
         Npc &n = npc[i];
@@ -53015,7 +53471,7 @@ struct Life {
   };  // mate: the figure he walks behind. to: where he would rather walk, to pass a lamp post
   Fig fig[FAR_N];
   int figs = 0;
-  float rIn = 60, rOut = 130, wantIn = 30, wantFar = 100;  // rIn: people live within, rOut: figures within
+  float rIn = 60, rOut = 130, wantIn = 12, wantFar = 100;  // rIn: people live within, rOut: figures within
   vec3 spot(const WalkNet::Link &l, float s, float lat) const { return l.p + l.d * s + side(l.d) * lat; }
   static float figPhase(int kit, float s, float scale) { return kit & (FG_JOG | FG_RUN) ? s * TAU / strideOf(kit & FG_RUN ? 4.5f : 3.1f) : s * 4.75f / scale; }
   int blank() const {
@@ -53127,6 +53583,7 @@ struct Life {
     if (who[1] >= 0) fig[m].link = -1, figs--;
     lose(i);
     figs--;
+    count += who[1] >= 0 ? 2 : 1;
     return true;
   }
   // And back again. Only somebody who is simply walking along.
@@ -53227,11 +53684,17 @@ struct Life {
           lose(i);
           figs--;
         } else if (d < rIn && f.mate < 0 && !promote(i) && d < rIn - 9 && f.s > 1 && at(f.link).kind != WalkNet::CROSS && !makeRoom()) {
-          f.link = at(f.link).rev;
-          f.s = at(f.link).len - f.s;
-          f.lat = -f.lat;
-          f.to = -f.to;
-          f.next = -1;
+          const vec3 fp = spot(at(f.link), f.s, f.lat);
+          if (dot(at(f.link).d, fp - me) < 0) {
+            f.link = at(f.link).rev;
+            f.s = at(f.link).len - f.s;
+            f.lat = -f.lat;
+            f.to = -f.to;
+            f.next = -1;
+          } else if (d < rIn - 18 && !seen(fp)) {
+            lose(i);
+            figs--;
+          }
         }
       }
     }
@@ -53281,7 +53744,7 @@ struct Life {
       const bool hid = L > 24 && !seen(n.p);
       if (L > rIn + 5 && demote(i))
         count--;
-      else if (L > rIn + 45 || fabsf(d.y) > 40 || (hid && (L > rIn + 8 || (spd > 7 && L > 45) || count > wantIn + 14 || n.downT > 40))) {
+      else if (L > rIn + 45 || fabsf(d.y) > 40 || (hid && (L > rIn + 8 || (spd > 7 && L > 45) || count > wantIn + 12 || n.downT > 40))) {
         drop(i);
         count--;
       } else if (n.on && gEnv.rain > .3f && !n.kit && !n.jog && n.mode == M_WALK && !n.look.hold && r.chance(.08f))
@@ -53478,7 +53941,7 @@ static Life life;
 // of that border and the streets stay full as far as one can see. Parked cars work the same way: every legal space has its car for good, and only the nearest
 // ones are real. The code is in 73_traffic.inc.
 struct Traffic {
-  static const int AG = 560, KEEP = 14,
+  static const int AG = 112, KEEP = 14,
                    FAR_N = 30 * 29;  // agents; slots of `cars` left to others; far records kept, 30 a second for as long as a replay can reach back
   static constexpr float SIGHT = 300, GONE = 330, INF = 1e9f;
   static const uint32_t PARKED = 0x40000000;               // agents appear in the open no nearer than SIGHT; PARKED + index is the gen of a parked car
@@ -53935,7 +54398,7 @@ struct TrickRec {
   std::vector<Ev> ev;
 };  // ev: 0 pop 1 flip 2 grind 3 land 4 bail 5 grind end
 
-enum SkState { SK_GROUND, SK_AIR, SK_GRIND, SK_BAIL };
+enum SkState { SK_GROUND, SK_AIR, SK_GRIND, SK_BAIL, SK_LOOP };
 struct Skater {
   vec3 pos{-33, 0, -1}, vel, up{0, 1, 0}, n{0, 1, 0};
   float yaw = 0;
@@ -53982,6 +54445,8 @@ struct Skater {
   long tick = 0;
   float lastBankT = 99, idle = 0;
   float shake = 0;
+  float boostT = 0, boostCd = 0, loopU = 0, loopV = 0, loopLat = 0, loopCd = 0;
+  int boostDir = 1, loopDir = 1;
   Pose pose = restPose();
   quat qv, bq;
   vec3 bpos;
@@ -54259,6 +54724,8 @@ struct Skater {
     rail = -1;
     snd.play(SX_BAIL, .9f);
     shake = .5f;
+    boostT = 0;
+    loopCd = std::max(loopCd, .8f);
     vel = {0, 0, 0};
   }
   // Somebody in the way, `to` from here: a shoulder at an angle costs speed, only a head-on hit at speed puts him on the ground.
@@ -54516,6 +54983,7 @@ struct Skater {
     grab = 0;
     grabW = 0;
     look = yawDir(yaw);
+    boostT = boostCd = loopCd = 0;
     trail.assign(1, {pos, yaw});
     safeT = 0;
     tow = towCan = -1;
@@ -55028,7 +55496,7 @@ struct Skater {
       pushT += DT;
       if (pushT > .78f && !wantPush) pushT = -1;
     }
-    float drag = .16f + .0055f * s * s + (manual ? .25f : 0) + (wet > .5f ? .6f : 0);
+    float drag = (boostT > 0 ? .05f : .16f + .0055f * s * s) + (manual ? .25f : 0) + (wet > .5f ? .6f : 0);
     if (brake) {
       drag += 8.5f;
       brakeT = .1f;
@@ -55037,6 +55505,7 @@ struct Skater {
     brakeT -= DT;
     if (!held) {
       s = fabsf(s) > drag * DT ? s - sgn(s) * drag * DT : 0;
+      if (boostT > 0 && !brake) s = std::min(31.f, s + 24.f * sat(boostT) * DT);
       vel = F * s;
     }
     // charge and pop
@@ -55179,6 +55648,39 @@ struct Skater {
       vel = held ? projPlane(vel, n) : fwd() * sp;
     }
     up = norm(damp(up, n, 22, DT));
+    // Rocket booster pad trigger on W 45th St Stunt Loop runway.
+    if (boostCd <= 0) {
+      if (int bd = StuntLoop::boostHit(pos, vel)) {
+        boostT = 2.6f;
+        boostCd = 1.2f;
+        boostDir = bd;
+        float cur = dot(vel, vec3{(float)bd, 0, 0});
+        if (cur < 16.f) vel = vec3{(float)bd * 16.f, 0, 0};
+        yaw = bd > 0 ? 0.f : PI;
+        snd.play(SX_BACKFIRE, .9f, 0, 1.15f);
+        snd.play(SX_BLOWER, .85f, 0, 1.25f);
+        popup("ROCKET BOOST!", {1.f, .55f, .15f, 1.f}, 26, 1.2f);
+        shake = std::max(shake, .55f);
+      }
+    }
+    // Giant 360-degree vertical loop entry trigger.
+    float lat = 0;
+    if (loopCd <= 0) {
+      if (int ld = StuntLoop::entryHit(pos, vel, lat)) {
+        st = SK_LOOP;
+        loopDir = ld;
+        loopU = ld > 0 ? 0.f : 1.f;
+        loopV = std::max(3.5f, fabsf(vel.x));
+        loopLat = lat;
+        manual = charging = false;
+        pushT = -1;
+        visY = 0;
+        beginRec();
+        event(2);
+        snd.play(SX_WHOOSH, .8f, 0, .9f);
+        return;
+      }
+    }
     safeT += DT;
     if (safeT > .25f && n.y > .99f && s > .5f && g2.surf != SF_WOOD) {
       safeT = 0;
@@ -55340,8 +55842,64 @@ struct Skater {
     } else if (charging)
       popOut(lerp(3.6f, 5.0f, crouch));
   }
+  void loop_(const Input &) {
+    float a = loopU * TAU;
+    if (boostT > 0 && loopV < 30.f) loopV += 8.f * DT;
+    loopV += (-StuntLoop::G * sinf(a) * (float)loopDir - .04f * loopV) * DT;
+    loopU += ((float)loopDir * loopV / (TAU * StuntLoop::R)) * DT;
+    loopLat = damp(loopLat, 0.f, 1.8f, DT);
+    vec3 T = StuntLoop::tangent(loopU, loopDir), N = StuntLoop::normal(loopU);
+    pos = StuntLoop::pos(loopU, loopLat);
+    vel = T * loopV;
+    up = n = N;
+    visY = 0;
+    shake = std::max(shake, .28f + .45f * sat((loopV - 10.f) / 22.f));
+
+    // Realistic fall-off check: if too slow near the top (centripetal accel drops below gravity), fall & bail.
+    float aNow = loopU * TAU;
+    float nAcc = loopV * loopV / StuntLoop::R + StuntLoop::G * cosf(aNow);
+    bool high = cosf(aNow) < .15f;
+    bool stalled = loopV < 1.5f && pos.y > StuntLoop::BASE_Y + 2.8f;
+    if ((high && nAcc < 0.f) || stalled) {
+      vel = T * std::max(0.f, loopV) + N * 1.8f;
+      up = n = {0, 1, 0};
+      boostT = 0;
+      loopCd = 1.f;
+      bail("Too slow for the loop!");
+      return;
+    }
+    // Rolled back out the entry ramp near the bottom.
+    if (loopV < 0.f && ((loopDir > 0 && loopU <= 0.f) || (loopDir < 0 && loopU >= 1.f))) {
+      st = SK_GROUND;
+      loopCd = .6f;
+      pos = StuntLoop::pos(loopDir > 0 ? 0.f : 1.f, loopLat);
+      up = n = {0, 1, 0};
+      yaw = loopDir > 0 ? 0.f : PI;
+      vel = vec3{(float)loopDir * loopV, 0, 0};
+      return;
+    }
+    // Completed the full 360-degree loop!
+    if ((loopDir > 0 && loopU >= 1.f) || (loopDir < 0 && loopU <= 0.f)) {
+      float endU = loopDir > 0 ? 1.f : 0.f;
+      pos = StuntLoop::pos(endU, loopLat) + vec3{(float)loopDir * .25f, 0, 0};
+      yaw = loopDir > 0 ? 0.f : PI;
+      up = n = {0, 1, 0};
+      vel = vec3{(float)loopDir * loopV, 0, 0};
+      st = SK_GROUND;
+      loopCd = 1.2f;
+      shake = std::max(shake, .55f);
+      trick("360° MEGA LOOP", 5000);
+      event(3);
+      saveRec(false, "360° MEGA LOOP");
+      snd.play(SX_CHEER, .9f);
+      snd.play(SX_PASSED, .75f);
+      return;
+    }
+  }
   void step(const Input &in) {
     tick++;
+    boostCd = std::max(0.f, boostCd - DT);
+    loopCd = std::max(0.f, loopCd - DT);
     float want = (in.down[K_RIGHT] ? 1.f : 0) - (in.down[K_LEFT] ? 1.f : 0);
     steer = damp(steer, want, 13, DT);
     landT += DT;
@@ -55381,7 +55939,22 @@ struct Skater {
       air_(in);
     else if (st == SK_GRIND)
       grind_(in);
+    else if (st == SK_LOOP)
+      loop_(in);
     if (st == SK_BAIL) return;
+    if (boostT > 0) {
+      boostT = std::max(0.f, boostT - DT);
+      if ((tick & 1) == 0) {
+        vec3 tail = bpos - qrot(bq, {stance > 0 ? .42f : -.42f, 0, 0});
+        vec3 jd = -norm(len(vel) > 1.f ? vel : yawDir(yaw));
+        fx.fire(tail, jd * 7.f, .34f, .20f);
+        fx.sparks(tail, jd * 9.f, 3);
+        if ((tick & 3) == 0) fx.smoke(tail, jd * 3.5f, .42f, .25f, .55f);
+      }
+      shake = std::max(shake, .32f + .26f * sat(boostT / 1.5f));
+    } else if (st == SK_GROUND && len(vel) > 12.f) {
+      shake = std::max(shake, .32f * sat((len(vel) - 12.f) / 18.f));
+    }
     if (st == SK_GROUND && cb.on && !manual) {
       cb.timer -= DT * (charging ? .45f : 1);
       if (cb.timer <= 0) bank();
@@ -55409,7 +55982,8 @@ struct Skater {
     }
     kickCones(pos, vel, DR_PLAYER);
     animate();
-    look = norm(damp(look, norm(flat(vel) + yawDir(yaw) * .5f) + vec3{0, st == SK_AIR ? -.35f : -.10f, 0}, 9, DT));
+    look = st == SK_LOOP ? norm(damp(look, StuntLoop::tangent(loopU, loopDir), 14, DT))
+                         : norm(damp(look, norm(flat(vel) + yawDir(yaw) * .5f) + vec3{0, st == SK_AIR ? -.35f : -.10f, 0}, 9, DT));
   }
 
   void animate();  // poses board and body, defined below
@@ -57092,7 +57666,7 @@ struct Player {
       toFoot(freeNear(hero.p, hero.p.y + 1), hero.yaw);
       return;
     }
-    if (in.hit[K_ENTER] && sinceMode > .3f) {
+    if (in.hit[K_ENTER] && sinceMode > .3f && !(c.s().cls != VC_CAR && gBikes[hero.veh].mode == BM_LOOP)) {
       exit();
       return;
     }
@@ -57133,6 +57707,7 @@ struct Player {
     hero.p = two ? bikePos(c) : c.p;
     hero.v = c.v;
     hero.yaw = two ? bikeHeading(c) : c.yaw();
+    if (two) shake = std::max(shake, gBikes[c.id].shake);
     if (two && waterY(c.p.x, c.p.z) > c.p.y + .4f)
       thrown(c.v * .6f);
     else if (waterY(c.p.x, c.p.z) > c.p.y + c.s().cy + c.s().half.y * .9f) {
@@ -57323,7 +57898,7 @@ struct Player {
         return;
       }
     }
-    if (sk8.st == SK_BAIL || sk8.fade < .5f) return;
+    if (sk8.st == SK_BAIL || sk8.st == SK_LOOP || sk8.fade < .5f) return;
     for (auto &c : cars.v) {
       if (c.id == sk8.tow || !carNear(c, sk8.pos, .5f)) continue;
       for (float h : {.35f, 1.f}) {
@@ -59749,7 +60324,8 @@ void Skater::animate() {
   const float s = len(vel), sg = (float)stance;
   const bool reg = stance > 0, air = st == SK_AIR;
   const int fr = reg ? P_LX : P_RX, bk = reg ? P_RX : P_LX, fa = reg ? P_ALX : P_ARX, ba = reg ? P_ARX : P_ALX;  // front and back foot and arm in the pose
-  const vec3 u = up, F = norm(projPlane(yawDir(boardYaw()), u));
+  const vec3 u = up;
+  const vec3 F = st == SK_LOOP ? (StuntLoop::tangent(loopU, loopDir) * (stance < 0 ? -1.f : 1.f)) : norm(projPlane(yawDir(boardYaw()), u));
   if (fade < DT * 3.5f) rig = Rig();  // fresh start after a respawn
 
   // ---- board
@@ -59759,7 +60335,7 @@ void Skater::animate() {
   if (st == SK_GRIND) pit = gType == 1 ? .26f : gType == 2 ? -.26f : gType == 5 ? .10f : 0;
   pit *= sg;
   roll = st == SK_GROUND ? steer * .13f * sat(s / 3) * sg : st == SK_GRIND ? bal * .20f : 0;
-  qv = qlerp(qv, qmul(qmul(qbasis(F, u), qaxis({0, 0, 1}, pit)), qaxis({1, 0, 0}, roll)), 1 - expf(-30 * DT));
+  qv = st == SK_LOOP ? qbasis(F, u) : qlerp(qv, qmul(qmul(qbasis(F, u), qaxis({0, 0, 1}, pit)), qaxis({1, 0, 0}, roll)), 1 - expf(-30 * DT));
   vec3 base = pos + vec3{0, visY, 0};
   if (manual) base += u * sinf(fabsf(pit)) * .215f;
   if (st == SK_GRIND) {
@@ -60089,7 +60665,9 @@ void Skater::animate() {
 
   // ---- balance axis: square to the ground along the roll, upright and leaning into the turn across it
   vec3 rt = norm(cross(yawDir(yaw), vec3{0, 1, 0})), fw = fwd(), want;
-  if (st == SK_GROUND) {
+  if (st == SK_LOOP)
+    want = up;
+  else if (st == SK_GROUND) {
     vec3 v{0, 1, 0};
     want = norm(v - fw * (dot(v, fw) * .94f * sat(s / 3)) + rt * (steer * .40f * sat(s / 6)));
   } else
@@ -61649,8 +62227,10 @@ struct ChaseCam {
       boom = 9;
     }
     // heading: a damped spring towards the direction of travel, held still over the lip of a quarter pipe
-    float want = sp > 1.2f && !bail ? atan2f(s.vel.z, s.vel.x) : s.heading,
+    const bool inLoop = k.st == SK_LOOP;
+    float want = inLoop ? wrapPi((k.loopDir > 0 ? 0.f : PI) - .85f) : (sp > 1.2f && !bail ? atan2f(s.vel.z, s.vel.x) : s.heading),
           w = bail || k.vert   ? 0
+              : inLoop         ? 5.5f
               : k.st == SK_AIR ? 3.f
                                : lerp(4.4f, 6.4f, sat(sp / 6)),
           dd = wrapPi(want - yaw);
@@ -61666,15 +62246,17 @@ struct ChaseCam {
     vec3 q = o + ld;
     tgt =
         init ? vec3{damp(tgt.x, q.x, 14, dt), damp(tgt.y, q.y, k.st == SK_AIR ? 6.f + std::max(0.f, -s.vel.y) * 1.5f : 9.f, dt), damp(tgt.z, q.z, 14, dt)} : q;
-    float D = mode == 0   ? 4.1f + sp * .11f
-              : mode == 1 ? 6.4f + sp * .12f
-                          : 2.9f,
-          H = (mode == 0   ? 1.12f
-               : mode == 1 ? 2.2f
-                           : -.35f) +
+    float D = inLoop        ? 11.5f
+              : mode == 0   ? 4.1f + sp * .11f
+              : mode == 1   ? 6.4f + sp * .12f
+                            : 2.9f,
+          H = (inLoop        ? 1.4f
+               : mode == 0   ? 1.12f
+               : mode == 1   ? 2.2f
+                             : -.35f) +
               (k.st == SK_AIR ? .22f : 0);
     if (bail) H = std::max(H, .7f);
-    {
+    if (!inLoop) {
       vec3 q2 = o - yawDir(yaw + dodge) * D;
       H = std::min(H, std::min(W.ray(o, {0, 1, 0}, 5), W.ray({q2.x, o.y, q2.z}, {0, 1, 0}, 5)) - .45f);
     }  // duck under scaffolds
@@ -61746,13 +62328,13 @@ struct ChaseCam {
       vec3 q = e - vec3{0, .35f, 0}, no;
       if (W.collide(q, .42f, 0, .7f, no)) e.x = q.x, e.z = q.z;
     }  // not with the lens along a wall
-    fov = damp(fov, (mode == 2 ? 1.36f : 1.0f) + sp * .021f, 4, dt);
+    fov = damp(fov, inLoop ? 1.08f + std::min(len(s.vel), 32.f) * .011f : (mode == 2 ? 1.36f : 1.0f) + std::min(sp, 30.f) * .020f, 4, dt);
     vec3 a = tgt + b * 1.2f + vec3{0, -.05f, 0};
     float n = gTime * 41, sh = k.shake > .01f ? k.shake * .09f : 0;
     if (k.st == SK_GROUND) sh += .004f * sat((sp - 5) / 4);
     e += vec3{sinf(n), sinf(n * 1.3f + 1), sinf(n * 1.1f + 2)} * sh;
     View v;
-    v.roll = -clampf(yawV, -2, 2) * .012f * sat(sp / 5);
+    v.roll = -clampf(yawV, -2, 2) * .012f * sat(sp / 5) + (k.shake > .05f ? sinf(gTime * 53) * k.shake * .025f : 0);
     titleT += dt;
     blend = damp(blend, title ? 1 : 0, title ? 60 : 3.2f, dt);
     if (blend > .002f) {  // title: low three-quarter view, skater on the right third, lettering room on the left
@@ -61878,13 +62460,18 @@ struct ModeCam {
       if (seat < 4 && freeT < 0 && sp <= 1.2f && !ended)
         yaw = wrapPi(yaw + clampf(wrapPi(s.heading - yaw) * (1 - expf(-2.6f * dt)), -2.4f * dt, 2.4f * dt) *
                                smooth(0, .5f, seat));  // just got in: round to the back of it
+      const bool inLoop = bike && s.veh >= 0 && gBikes[s.veh].gen == cars.v[s.veh].gen && gBikes[s.veh].mode == BM_LOOP;
       const float up = qrot(vs->q, {0, 1, 0}).y, fw = dot(s.vel, F);
       spin = damp(spin, fabsf(wrapPi(s.heading - hd0)) / std::max(dt, 1e-3f), 6, dt);
       hd0 = s.heading;
-      const bool tumble = up < .55f || spin > 3.2f;
+      const bool tumble = !inLoop && (up < .55f || spin > 3.2f);
       revT = fw < -2.2f && !tumble ? revT + dt : fw > .5f || sp < .3f ? 0 : revT;
       back = damp(back, revT > .8f ? 1 : 0, 5, dt);
-      if (freeT < 0 && sp > (tumble ? 4.f : 1.2f) && !ended) {
+      if (inLoop) {
+        float a = wrapPi((gBikes[s.veh].loopDir > 0 ? 0.f : PI) - .85f), d = wrapPi(a - yaw);
+        yaw = wrapPi(yaw + d * (1 - expf(-5.5f * dt)));
+        pitch = damp(pitch, .08f, 3, dt);
+      } else if (freeT < 0 && sp > (tumble ? 4.f : 1.2f) && !ended) {
         float a = revT > .8f ? s.heading + PI
                              : lerpAng(s.heading, atan2f(s.vel.z, s.vel.x),
                                        tumble   ? 1.f
@@ -61894,11 +62481,11 @@ struct ModeCam {
         yaw = wrapPi(yaw + clampf(d * (1 - expf(-(tumble ? 1.8f : 2.2f + sp * .10f) * dt)), -q, q));
         pitch = damp(pitch, bike ? .15f : .13f + big * .012f, 2, dt);
       }
-      D = (bike ? 3.3f : 3.0f + big * 1.25f) * (mode == 1 ? 1.65f : 1);
-      if (big > 3.5f) D += (big - 3.5f) * .6f;
-      wantFov = 1.02f + .30f * smooth(8, 48, sp);
-      D *= 1 - .10f * smooth(8, 48, sp);
-      if (bike) wantRoll = vs->lean * .38f;
+      D = inLoop ? 11.5f : (bike ? 3.3f : 3.0f + big * 1.25f) * (mode == 1 ? 1.65f : 1);
+      if (big > 3.5f && !inLoop) D += (big - 3.5f) * .6f;
+      wantFov = inLoop ? 1.08f + .28f * smooth(10, 32, len(s.vel)) : 1.02f + .30f * smooth(8, 48, sp);
+      if (!inLoop) D *= 1 - .10f * smooth(8, 48, sp);
+      if (bike && !inLoop) wantRoll = vs->lean * .38f;
       vy = yaw;
       if (player.lookBack) vy = s.heading + (revT > .8f ? 0 : PI);
       hood = mode == 2 && !ended;
@@ -62237,7 +62824,7 @@ static void stuntStep(float dt) {
       sk8.mBal = b->man > 0 && cars.v[hero.veh].s().cls == VC_MOTO ? b->mBal : -b->mBal;
       busy = true;
     }
-    if (b->mode == BM_AIR || b->mode == BM_WALL || b->burn > .5f || b->slideD > 6) busy = true;
+    if (b->mode == BM_AIR || b->mode == BM_WALL || b->mode == BM_LOOP || b->burn > .5f || b->slideD > 6) busy = true;
   }
   if (held && !busy && sk8.cb.on) {
     stuntTick();
@@ -63009,6 +63596,7 @@ inline void Traffic::init() {
         wide--;
         continue;
       }
+      if (!q.chance(.2f)) continue;
       const float full = k.want == 1 ? .8f : k.want == 2 ? .72f : k.want == 3 ? .78f : ds == DS_PIERS ? .6f : .86f;
       if (!q.chance(full)) {
         if (k.want == 0 && q.chance(.45f)) {
@@ -63111,7 +63699,7 @@ inline float Traffic::density(int id) const {
   if (q.kind == RK_STREET) k *= stHW(33) < q.hw ? .85f : ds == DS_HELLS || ds == DS_TURTLE ? .55f : .72f;
   if (q.kind == RK_BROADWAY) k *= 1.05f;
   if (l.spd > 16) k = std::min(k, 3.4f);
-  return k * day * .01f * geo[id].ease;
+  return k * day * .002f * geo[id].ease;
 }
 inline int Traffic::kindFor(int id) {
   const Lane &l = gMap.lane[id];
@@ -63141,6 +63729,7 @@ inline int Traffic::kindFor(int id) {
   if (ds == DS_GARMENT && work) w[VK_VAN] *= 2, w[VK_TRUCK] *= 2;
   if (fast || q.kind == RK_BRIDGE) w[VK_BMX] = 0, w[VK_SCOOTER] = 0, w[VK_CAB] *= .7f, w[VK_SEDAN] *= 1.5f;
   if (std::string(q.name) == "EAST RIVER DR") w[VK_TRUCK] = w[VK_BUS] = 0;
+  w[VK_POLICE] *= 5.4f;  // keep ambient police patrol rate unchanged at 20% total traffic
   if (hero.heat > 0) w[VK_POLICE] = 0;
   for (float x : w) sum += x;
   float f = r.f() * sum;
@@ -63340,7 +63929,7 @@ inline void Traffic::refill(vec3 c) {
   const float few = ease * (1 - .6f * sat(jam * 8 - .1f)) * (hero.heat > 2 ? .38f : hero.heat > 1 ? .55f : 1.f), soon = 1 + 2.5f * sat(jam * 8 - .1f);
   float all = 0;
   for (auto &q : act) all += q.want * gMap.lane[q.lane].len;
-  all = (all * 1.2f + 60) * few;
+  all = (all * 1.2f + 12) * few;
   for (int k = 0; k < 4 && ord.size() < all; k++) {
     const Act &q = act[r.i((int)act.size())];
     const float L = gMap.lane[q.lane].len, n = (float)(hi[q.lane] - lo[q.lane]);
@@ -71503,6 +72092,7 @@ struct Chart {
       cut({(b.x0 + b.x1) * .5f, (b.z0 + b.z1) * .5f}, 120);
     }
     rect(-80, stZ(47) - 6, 80, stZ(47) + 6, C(0x6d6455));  // the skate block has no traffic
+    rect(-80, stZ(45) - 6, 80, stZ(45) + 6, C(0x6d6455));  // closed W 45th St stunt loop
     for (int i = 1; i < 4; i++) {
       vec4 c = C(0x2b5a70, .75f - i * .17f);
       float o = 9.f * i;
@@ -71700,7 +72290,7 @@ struct Chart {
     marks = {{"TIMES SQUARE", {bwayX(150), 150}, 0}, {"CENTRAL PARK", {520, -1105}, 0},       {"GRAND TERMINAL", mid(APARK, 42), 0},
              {"EMPIRE TOWER", mid(A6, 33), 0},       {"THE GARDEN", mid(A8, 33), 0},          {"HUDSON BRIDGE", {-880, BR_Z - 34}, 0},
              {"MERIDIAN CENTER", mid(A6, 49), 0},    {"CONVENTION CENTER", {-352, 798}, 0},   {"BUS TERMINAL", {176, 456}, 0},
-             {"USS VIGILANCE", {-600, 46}, 0},       {"THE SKATE BLOCK", {0, 0}, 0},          {"COLUMBUS CIRCLE", {264, -912}, 1},
+             {"USS VIGILANCE", {-600, 46}, 0},       {"THE SKATE BLOCK", {0, 0}, 0},          {"STUNT LOOP", {0, stZ(45)}, 0},          {"COLUMBUS CIRCLE", {264, -912}, 1},
              {"PUBLIC LIBRARY", {735, 456}, 1},      {"HERALD SQUARE", {bwayX(960), 960}, 1}, {"POST OFFICE", mid(A9, 33), 1},
              {"CROWN TOWER", mid(ALEX, 42), 1},      {"ST. PATRICK'S", mid(A5, 50), 1},       {"THE CONCERT HALL", mid(A7, 56), 1},
              {"MODERN ART", mid(A6, 53), 1},         {"GRAND PLAZA", mid(A6, 58), 1},         {"SHIP TERMINAL", {-596, -273}, 1},
@@ -71718,6 +72308,7 @@ struct Chart {
       }
     }
     fixed.push_back({{-33, 0, -1}, 0x62d884, BI_SKATE, false, "THE SKATE BLOCK"});
+    fixed.push_back({{0, 0, stZ(45)}, 0xffa830, BI_STUNT, false, "STUNT LOOP"});
   }
 
   // ---- views ----
@@ -72279,7 +72870,8 @@ struct SaveData {
       skated;  // rides: kind and colour of what is his; skated: rails and ledges that have counted as new; coach: how far the first steps on the board are
   float armor = 0, hour = 17.1f, lap = 0, air = 0, top = 0, pin[2] = {};
   double secs = 0, way[4] = {};
-  bool gone = false, asked = false, pinned = false;  // gone: the Vesper at the barricade has been taken; asked: Murray has rung about his cars
+  bool gone = false, asked = false, pinned = false, hasPos = false;  // gone: the Vesper at the barricade has been taken; asked: Murray has rung about his cars
+  float pos[3] = {}, yaw = 0;
   bool music = true, shake = true, invert = false, mute = false;
   int gain = 2, sky = 0, view[2] = {};  // the options, which outlive a game. mute: car radios stay off; view: the cameras
   bool begun() const { return jobs || secs >= 1; }
@@ -72322,6 +72914,9 @@ struct SaveData {
     v.row("coach", coach, 3, 0, 99);
     v.num("pinned", pinned, 0, 1);
     v.row("pin", pin, 2, -9999, 9999);
+    v.num("has_pos", hasPos, 0, 1);
+    v.row("pos", pos, 3, -9999, 9999);
+    v.num("yaw", yaw, -4, 4);
     v.num("music", music, 0, 1);
     v.num("shake", shake, 0, 1);
     v.num("invert", invert, 0, 1);
@@ -72337,6 +72932,7 @@ struct SaveData {
       if (!(guns >> i & 1)) ammo[i] = 0;
     if (!(guns >> weapon & 1)) weapon = WP_FISTS;
     if (pick >= (int)rides.size()) pick = 0;
+    if (hasPos && !(fabsf(pos[0]) < 5000 && fabsf(pos[1]) < 500 && fabsf(pos[2]) < 5000)) hasPos = false;
   }
 };
 static_assert(TAPE_N <= 64 && JUMP_N <= 64, "a set has 64 places");
@@ -72430,6 +73026,9 @@ struct Saves {
   std::string dir, last, lastIdle;
   SaveData held;
   float hour = -1, t = 0, due = -1, markT = 9;
+  bool safeOk = false;
+  vec3 safeP{};
+  float safeYaw = 0;
   std::array<long, 10> seen{};  // off: nothing is read or written, as in every test that does not ask for it. on: a game is running. held: the last game that
                                 // is safe. ours: that is this one, or there was none. lost: the last try to write has failed
   std::thread pen;
@@ -72551,6 +73150,11 @@ struct Saves {
     hour = -1;
     due = -1;
     t = 0;
+    safeOk = o && held.hasPos;
+    if (safeOk) {
+      safeP = {held.pos[0], held.pos[1], held.pos[2]};
+      safeYaw = held.yaw;
+    }
   }
 
   // Hands a new text to the pen unless nothing has changed; false while the pen is still busy. Time that passes is no change.
@@ -72579,6 +73183,25 @@ struct Saves {
   void step(float dt) {
     if (off) return;
     if (!on) start(ours);
+    auto safeNow = [&]() -> bool {
+      if (hero.dead || hero.busted || missions.cur >= 0) return false;
+      if (hero.mode == PM_RAGDOLL || hero.mode == PM_SWIM || hero.mode == PM_ENTER) return false;
+      if (hero.mode == PM_FOOT && !player.ground) return false;
+      if (hero.mode == PM_BOARD && sk8.st != SK_GROUND) return false;
+      if (hero.mode == PM_CAR || hero.mode == PM_BIKE) {
+        if (hero.veh < 0 || !cars.v[hero.veh].on) return false;
+        const Vehicle &c = cars.v[hero.veh];
+        if (c.up().y <= .5f || !(c.contact[0] || c.contact[1] || c.contact[2] || c.contact[3])) return false;
+        if (hero.mode == PM_BIKE && gBikes[hero.veh].mode != BM_ROLL) return false;
+      }
+      if (!(fabsf(hero.p.x) < 5000 && fabsf(hero.p.y) < 500 && fabsf(hero.p.z) < 5000)) return false;
+      return hero.p.y > waterY(hero.p.x, hero.p.z) + .35f;
+    };
+    if (safeNow()) {
+      safeOk = true;
+      safeP = hero.p;
+      safeYaw = wrapPi(hero.yaw);
+    }
     markT += dt;
     if (const int r = result.exchange(0)) {
       lost = r == 2;
@@ -72843,7 +73466,7 @@ struct Front {
     if (id == 5 && !title)
       return saves.lost          ? "The save file cannot be written on this Mac."
              : missions.cur >= 0 ? "The job you are on starts over next time."
-                                 : "Next time you start at home, with all you have.";
+                                 : "Next time you pick up right where you left off.";
     return "";
   }
   void go(Page p) {
@@ -73431,6 +74054,17 @@ SaveData Saves::take() const {
   d.pinned = gDash.pinOn;
   d.pin[0] = gDash.pin.x;
   d.pin[1] = gDash.pin.z;
+  if (safeOk) {
+    d.hasPos = true;
+    d.pos[0] = safeP.x;
+    d.pos[1] = safeP.y;
+    d.pos[2] = safeP.z;
+    d.yaw = wrapPi(safeYaw);
+  } else if (ours && held.hasPos) {
+    d.hasPos = true;
+    std::copy(held.pos, held.pos + 3, d.pos);
+    d.yaw = held.yaw;
+  }
   d.mend();
   return d;
 }
@@ -73533,10 +74167,23 @@ void Saves::apply(const SaveData &d) {
   hud.weapWas = d.weapon;
   hud.starsWas = 0;
   hud.seeded = false;
-  const vec3 p = SAFE.p + yawDir(SAFE.yaw) * 2.6f;
-  W.stream(p, {0, 0, 0}, true);
+  vec3 p = SAFE.p + yawDir(SAFE.yaw) * 2.6f;
+  float yaw = 0;
+  if (d.hasPos) {
+    vec3 q{d.pos[0], d.pos[1], d.pos[2]};
+    W.stream(q, {0, 0, 0}, true);
+    vec3 g = onLand(q + vec3{0, .5f, 0});
+    if (g.y > waterY(g.x, g.z) + .2f && fabsf(g.y - q.y) < 12.f) {
+      p = g;
+      yaw = wrapPi(d.yaw);
+    } else {
+      W.stream(p, {0, 0, 0}, true);
+    }
+  } else {
+    W.stream(p, {0, 0, 0}, true);
+  }
   player.fadeT = 0;
-  player.toFoot(Player::freeNear(onLand(p), p.y + .5f), 0);
+  player.toFoot(Player::freeNear(onLand(p + vec3{0, .5f, 0}), p.y + .5f), yaw);
   player.board = true;
   mcam.yaw = cam.yaw = hero.yaw;
 }
@@ -73809,6 +74456,51 @@ struct Game {
     acc = 0;
     hud.t = 0;
   }
+  void spawnSuperBike() {
+    if (mode != PLAY || hero.dead) return;
+    static int colIdx = 0;
+    static const unsigned cols[7] = {0xd8201a, 0x1a4fd8, 0xf2b01a, 0xf0641a, 0x1a9a4a, 0xf0f0ec, 0x101214};
+    vec3 f = yawDir(hero.yaw), rt = rightOf(f);
+    const vec3 offs[] = {f * 3.4f, f * 3.4f + rt * 1.8f, f * 3.4f - rt * 1.8f, rt * 2.8f, -rt * 2.8f, -f * 3.4f, f * 5.2f};
+    vec3 sp = hero.p + f * 3.4f;
+    bool found = false;
+    for (vec3 o : offs) {
+      vec3 q = hero.p + o;
+      Ground g = W.ground(q.x, q.z, hero.p.y + 1.5f);
+      if (g.y <= waterY(q.x, q.z) + .2f || fabsf(g.y - hero.p.y) >= 3.f) continue;
+      vec3 t{q.x, g.y + .1f, q.z}, wn;
+      if (W.collide(t, .65f, .25f, 1.4f, wn)) continue;
+      if (cars.nearest({q.x, g.y, q.z}, 1.6f) >= 0) continue;
+      sp = {q.x, g.y, q.z};
+      found = true;
+      break;
+    }
+    if (!found) sp = Player::freeNear(onLand(hero.p + f * 2.8f + vec3{0, .5f, 0}), hero.p.y + 1.f);
+    vec3 col = rgb(cols[colIdx++ % 7]);
+    float yaw = wrapPi(hero.yaw + .35f);
+    int idx = cars.spawn(VK_SPORTBIKE, sp, yaw, VM_PARKED, col);
+    if (idx < 0) {
+      int farIdx = -1;
+      float farD = -1;
+      for (const auto &c : cars.v) {
+        if (!c.on || c.mission || c.driver == DR_PLAYER || c.id == hero.veh || c.kind == VK_POLICE) continue;
+        float d = len(c.p - hero.p);
+        if (d > farD) {
+          farD = d;
+          farIdx = c.id;
+        }
+      }
+      if (farIdx >= 0) {
+        cars.remove(farIdx);
+        idx = cars.spawn(VK_SPORTBIKE, sp, yaw, VM_PARKED, col);
+      }
+    }
+    if (idx < 0) return;
+    cars.v[idx].locked = false;
+    fx.sparks(sp + vec3{0, .6f, 0}, {0, 3.2f, 0}, 24);
+    snd.play(SX_CHECKPOINT, .85f, 0, 1.15f);
+    gDash.say("CHEAT ACTIVATED", "Super Bike spawned nearby - press F to ride", 0x40f0ff, 3.5f);
+  }
   // Keys that act on the game itself. Returns false when nothing below should see this frame's presses.
   void menu(float dt) {
     auto pressed = [&](Key k) {
@@ -73950,6 +74642,33 @@ struct Game {
     MB b(&m);
     const Snap &s = shown;
     Kit::westLive(b, v.eye);
+    // Animated glowing chevrons & point lights on the W 45th St Stunt Loop rocket boost pads.
+    if (fabsf(v.eye.x - StuntLoop::X) < 190 && fabsf(v.eye.z - StuntLoop::Z) < 190) {
+      auto drawPadFx = [&](float x0, float x1, float zc, int dir) {
+        const float y = StuntLoop::BASE_Y + .028f;
+        const int n = 5;
+        for (int i = 0; i < n; i++) {
+          float phase = fmodf(gTime * 4.5f - i * (dir > 0 ? 1.f : -1.f) + 100.f, (float)n);
+          float glow = .35f + .65f * powf(sat(1.f - fabsf(phase - 1.f) * .5f), 2.f);
+          float cx = lerp(x0 + 1.1f, x1 - 1.1f, (float)i / (n - 1));
+          float tip = cx + dir * .78f, tail = cx - dir * .48f, w = .36f;
+          unsigned col = glow > .75f ? 0x40f8ffu : 0xff7014u;
+          b.st = S(col, M_GLOW, .2f, glow);
+          // Strictly upward (+Y) CCW chevron wings pointing along +dir.
+          if (dir > 0) {
+            b.quad({tail, y, zc - 1.18f}, {tail + w, y, zc - 1.18f}, {tip + w, y, zc}, {tip, y, zc});
+            b.quad({tip, y, zc}, {tip + w, y, zc}, {tail + w, y, zc + 1.18f}, {tail, y, zc + 1.18f});
+          } else {
+            b.quad({tail - w, y, zc - 1.18f}, {tail, y, zc - 1.18f}, {tip, y, zc}, {tip - w, y, zc});
+            b.quad({tip - w, y, zc}, {tip, y, zc}, {tail, y, zc + 1.18f}, {tail - w, y, zc + 1.18f});
+          }
+        }
+        float pulse = .85f + .35f * sinf(gTime * 7.f);
+        R.light({(x0 + x1) * .5f, 1.1f, zc}, vec3{2.4f, 1.0f, .28f} * pulse, 15);
+      };
+      drawPadFx(-StuntLoop::PAD_X1, -StuntLoop::PAD_X0, StuntLoop::Z_IN, 1);
+      drawPadFx(StuntLoop::PAD_X0, StuntLoop::PAD_X1, StuntLoop::Z_OUT, -1);
+    }
     player.draw(b, s, v);
     if ((s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
       R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
@@ -74129,7 +74848,8 @@ struct Window {
   bool quit = false, ready = false, fresh = true, grabbed = false, busy = false, menus = true, turning = false;
   int pw = 1, ph = 1;
   float scale = 1;
-  double hidden = 0, touched = 0;  // fresh: the picture's place on the screen has changed; busy: a picture is being made; turning: on the way to or from full
+  double hidden = 0, touched = 0, cheatT = 0;
+  int cheatHits = 0;  // fresh: the picture's place on the screen has changed; busy: a picture is being made; turning: on the way to or from full
                                    // screen, when the system may take the keys away for a moment
   // Looking around with the mouse holds the pointer still and hides it. Both calls count, so each is made once.
   void grab(bool on) {
@@ -74344,7 +75064,22 @@ struct Window {
       const int c = msg<unsigned short>(ev, "keyCode");
       const bool again = msg<signed char>(ev, "isARepeat") || (c < SRC_SHIFT && held.on[c]);
       if (cmd && !again) return false;
-      if (!again && c < SRC_SHIFT) held.set(c, true, in);
+      if (!again && c < SRC_SHIFT) {
+        held.set(c, true, in);
+        if (!cmd && game.mode == Game::PLAY) {
+          if (c == 26 || c == 89) {  // top-row 7 or numpad 7: type 777 to spawn a super bike
+            const double t = now();
+            if (t - cheatT > 2.5) cheatHits = 0;
+            cheatT = t;
+            if (++cheatHits >= 3) {
+              cheatHits = 0;
+              game.spawnSuperBike();
+            }
+          } else {
+            cheatHits = 0;
+          }
+        }
+      }
       return true;
     }  // kept from the system, which would beep. A key that is held when CMD goes down is no shortcut
     if (ty == 11) {
